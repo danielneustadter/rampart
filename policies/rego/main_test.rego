@@ -46,9 +46,10 @@ test_capabilities_fires_when_all_not_dropped if {
 }
 
 test_capabilities_quiet_when_all_dropped if {
-	every msg in deny with input as good_deployment {
-		not contains(msg, "capabilities")
-	}
+	# `with` attaches to an expression, not to an `every` quantifier — so
+	# bind the rule's result set first, then quantify over it.
+	msgs := deny with input as good_deployment
+	every msg in msgs { not contains(msg, "capabilities") }
 }
 
 # --- seccomp.rego ----------------------------------------------------------
@@ -59,9 +60,8 @@ test_seccomp_fires_when_missing if {
 }
 
 test_seccomp_quiet_for_runtime_default if {
-	every msg in deny with input as good_deployment {
-		not contains(msg, "seccompProfile")
-	}
+	msgs := deny with input as good_deployment
+	every msg in msgs { not contains(msg, "seccompProfile") }
 }
 
 # --- metadata.rego: labels -------------------------------------------------
@@ -72,9 +72,8 @@ test_labels_fire_when_recommended_label_missing if {
 }
 
 test_labels_quiet_when_present if {
-	every msg in deny with input as good_deployment {
-		not contains(msg, "app.kubernetes.io/name")
-	}
+	msgs := deny with input as good_deployment
+	every msg in msgs { not contains(msg, "app.kubernetes.io/name") }
 }
 
 # --- metadata.rego: namespace ----------------------------------------------
@@ -85,9 +84,8 @@ test_namespace_fires_for_default if {
 }
 
 test_namespace_quiet_when_set if {
-	every msg in deny with input as good_deployment {
-		not contains(msg, "default namespace")
-	}
+	msgs := deny with input as good_deployment
+	every msg in msgs { not contains(msg, "default namespace") }
 }
 
 # --- metadata.rego: token automount (warn) ---------------------------------
