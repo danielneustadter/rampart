@@ -1,0 +1,21 @@
+# ⚠️  INTENTIONALLY INSECURE — NEGATIVE TEST FIXTURE. NEVER DEPLOY. ⚠️
+#
+# ✗ NodePort exposes port 30080 on the network interface of EVERY node in
+#   the cluster — bypassing your ingress controller, TLS, auth middleware,
+#   and WAF. Internal apps get discovered this way by anyone who can reach
+#   the node network (which, with the hostNetwork pod above, is everyone).
+apiVersion: v1
+kind: Service
+metadata:
+  name: insecure-web
+  labels:
+    app: insecure-web
+spec:
+  type: NodePort
+  selector:
+    app: insecure-web
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 30080
+      protocol: TCP

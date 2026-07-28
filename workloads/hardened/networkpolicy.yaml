@@ -1,0 +1,60 @@
+# Network segmentation, zero-trust style: first deny everything in the
+# namespace, then allow exactly the flows the app needs. Without a
+# default-deny, every pod in the cluster can reach every other pod —
+# one compromised container becomes a free internal scanner.
+#
+# NOTE: NetworkPolicies are enforced by the CNI plugin (Cilium, Calico, ...).
+# On a cluster whose CNI ignores them they are silently inert — which is
+# itself a lesson: policy you never test is policy you don't have.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: rampart-demo
+  labels:
+    app.kubernetes.io/name: default-deny-all
+    app.kubernetes.io/part-of: rampart
+spec:
+  # Empty podSelector = every pod in the namespace.
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Allow-list for the web pods: accept HTTP on 8080 from within the
+# namespace, and permit DNS egress (without DNS almost nothing works,
+# and forgetting this rule is the classic default-deny footgun).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-web
+  namespace: rampart-demo
+  labels:
+    app.kubernetes.io/name: allow-web
+    app.kubernetes.io/part-of: rampart
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rampart-web
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        # Same-namespace pods only. To admit an ingress controller, add a
+        # namespaceSelector for its namespace here — explicitly.
+        - podSelector: {}
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

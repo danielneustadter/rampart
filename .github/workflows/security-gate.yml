@@ -1,0 +1,182 @@
+# The rampart security gate — six independent jobs, one verdict.
+#
+# Each job is a different lens on the same manifests:
+#   schema-validation   is it valid Kubernetes YAML at all?        (kubeconform)
+#   manifest-lint       does it follow workload best practice?     (kube-linter)
+#   policy-kyverno      does it satisfy our Kyverno policies,
+#                       and do the policies still catch the bad
+#                       fixture? (policy unit tests)               (kyverno CLI)
+#   policy-conftest     same intent in Rego: unit tests + gate     (conftest/OPA)
+#   misconfig-scan      does an independent scanner's ruleset
+#                       agree with ours?                           (Trivy)
+#   gate-engine         the from-scratch engine in scripts/gate.py (Python)
+#
+# The jobs fan out in parallel and `gate-verdict` fans them back in — the
+# same shape a real admission pipeline has, and the reason the Actions
+# graph for this workflow makes a good architecture diagram by itself.
+#
+# Every tool version is pinned. "latest" in CI has the same problem as
+# :latest in an image: you can't reproduce last month's build.
+name: security-gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly re-run (Mondays 09:17 UTC): tool rulesets evolve, so manifests
+    # that passed in January can fail in June. Scheduled scans catch drift.
+    - cron: "17 9 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  KUBECONFORM_VERSION: v0.6.7
+  KUBE_LINTER_VERSION: v0.7.1
+  KYVERNO_VERSION: v1.13.4
+  CONFTEST_VERSION: "0.56.0"
+
+jobs:
+  schema-validation:
+    name: "schema · kubeconform"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+      - name: Validate all manifests against Kubernetes schemas
+        # -strict rejects unknown fields (catches typos like "replica: 3"
+        # that a cluster would silently ignore). Both fixture sets must be
+        # schema-valid: the insecure ones are *well-formed* bad ideas.
+        run: |
+          find workloads -name '*.yaml' -print0 | xargs -0 ./kubeconform -strict -summary
+
+  manifest-lint:
+    name: "lint · kube-linter"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kube-linter
+        run: |
+          curl -sSL "https://github.com/stackrox/kube-linter/releases/download/${KUBE_LINTER_VERSION}/kube-linter-linux.tar.gz" | tar xz kube-linter
+      - name: Lint the hardened workloads
+        run: ./kube-linter lint workloads/hardened --config .kube-linter.yaml
+
+  policy-kyverno:
+    name: "policy · kyverno"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kyverno CLI
+        run: |
+          curl -sSL "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" | tar xz kyverno
+      - name: Run policy unit tests (hardened passes, insecure fails)
+        run: ./kyverno test tests/kyverno
+      - name: Gate — apply policies to the hardened workloads
+        run: |
+          ./kyverno apply policies/kyverno --resource workloads/hardened/deployment.yaml
+      - name: Tripwire — policies must still reject the insecure fixture
+        # If this apply EXITS ZERO the policy set has silently stopped
+        # catching known-bad input — the gate itself is broken.
+        run: |
+          if ./kyverno apply policies/kyverno --resource workloads/insecure/deployment.yaml; then
+            echo "::error::insecure fixture passed the Kyverno gate — policies are broken"
+            exit 1
+          fi
+          echo "insecure fixture correctly rejected"
+
+  policy-conftest:
+    name: "policy · conftest (OPA/Rego)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install conftest
+        run: |
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" | tar xz conftest
+      - name: Run Rego unit tests
+        run: ./conftest verify --policy policies/rego --report notes
+      - name: Gate — evaluate the hardened workloads
+        run: ./conftest test --policy policies/rego workloads/hardened/
+      - name: Tripwire — Rego must still reject the insecure fixture
+        run: |
+          if ./conftest test --policy policies/rego workloads/insecure/; then
+            echo "::error::insecure fixture passed the Rego gate — policies are broken"
+            exit 1
+          fi
+          echo "insecure fixture correctly rejected"
+
+  misconfig-scan:
+    name: "scan · trivy"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy misconfiguration scan (hardened workloads)
+        # An independent, vendor-maintained ruleset keeping our own policies
+        # honest. HIGH/CRITICAL findings fail the gate; lower severities are
+        # informational (the "ratchet": enforce the top, report the rest).
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: workloads/hardened
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+
+  gate-engine:
+    name: "engine · gate.py"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Gate — hardened workloads must pass
+        run: |
+          python scripts/gate.py workloads/hardened \
+            --html reports/hardened.html --json reports/hardened.json
+      - name: Tripwire — insecure workloads must fail
+        run: |
+          python scripts/gate.py workloads/insecure --expect-fail \
+            --html reports/insecure.html --json reports/insecure.json
+      - name: Upload gate reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-reports
+          path: reports/
+
+  gate-verdict:
+    name: "verdict"
+    runs-on: ubuntu-latest
+    needs:
+      - schema-validation
+      - manifest-lint
+      - policy-kyverno
+      - policy-conftest
+      - misconfig-scan
+      - gate-engine
+    if: always()
+    steps:
+      - name: Summarize and decide
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "## ⛨ rampart security gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| layer | result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for job in $(echo "$RESULTS" | jq -r 'keys[]'); do
+            result=$(echo "$RESULTS" | jq -r ".[\"$job\"].result")
+            icon=$([ "$result" = "success" ] && echo "✅" || echo "❌")
+            echo "| $job | $icon $result |" >> "$GITHUB_STEP_SUMMARY"
+            [ "$result" = "success" ] || failed=1
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" = "1" ]; then
+            echo "**Verdict: ✗ GATE FAILED**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "**Verdict: ✓ GATE PASSED**" >> "$GITHUB_STEP_SUMMARY"

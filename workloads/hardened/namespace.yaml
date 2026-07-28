@@ -1,0 +1,22 @@
+# A dedicated namespace for the workload. Never deploy into `default`:
+# it has no resource boundaries, no Pod Security enforcement, and makes
+# RBAC/NetworkPolicy scoping impossible to reason about.
+#
+# The pod-security.kubernetes.io labels enable the built-in Pod Security
+# Admission (PSA) controller at the "restricted" level — Kubernetes' own
+# baseline admission gate. Everything in this namespace must already satisfy
+# the restricted Pod Security Standard, which is exactly what the hardened
+# deployment below does. Policy engines like Kyverno pick up where PSA stops
+# (image tags, probes, resources, labels — things PSA doesn't cover).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rampart-demo
+  labels:
+    app.kubernetes.io/name: rampart-demo
+    app.kubernetes.io/part-of: rampart
+    # Enforce = reject violating pods. Also warn + audit so kubectl users
+    # and cluster logs see violations explicitly.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

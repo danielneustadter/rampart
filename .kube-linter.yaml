@@ -1,0 +1,22 @@
+# kube-linter configuration.
+# We run with the default check set (which already covers privileged
+# containers, run-as-non-root, read-only root fs, resource requirements,
+# latest tags, host namespaces, dangling services, ...) plus a few opt-ins
+# that are off by default.
+#
+# kube-linter runs ONLY against workloads/hardened/ in CI — it is a "does
+# the good path stay good" linter. The insecure fixtures are exercised by
+# the policy engines (Kyverno / conftest / gate.py), which can express
+# "this MUST fail" expectations.
+checks:
+  addAllBuiltIn: false
+  doNotAutoAddDefaults: false
+  include:
+    # Off by default; both are cheap wins:
+    - "drop-net-raw-capability" # we drop ALL, which covers it
+    - "minimum-three-replicas"  # informative for HA discussions
+  exclude:
+    # We run 2 replicas + anti-affinity; three is overkill for a demo web
+    # tier and the check would fail the hardened fixture. Kept here (rather
+    # than silently absent) so the trade-off is visible and documented.
+    - "minimum-three-replicas"

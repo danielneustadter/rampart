@@ -1,0 +1,11 @@
+# Generated gate reports (CI uploads them as artifacts instead)
+reports/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS noise
+.DS_Store
+Thumbs.db

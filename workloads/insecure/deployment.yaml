@@ -1,0 +1,67 @@
+# ⚠️  INTENTIONALLY INSECURE — NEGATIVE TEST FIXTURE. NEVER DEPLOY. ⚠️
+#
+# This manifest exists so the gates in this repo have something to catch.
+# Every finding below is deliberate; CI *requires* this file to fail the
+# policy checks (see tests/kyverno/ and the gate workflow). It is also a
+# tour of the most common real-world Kubernetes misconfigurations —
+# each one annotated with why it's dangerous.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  # ✗ No namespace → lands in `default`: no PSA enforcement, no quotas,
+  #   shared blast radius with everything else that was too lazy to pick one.
+  name: insecure-web
+  labels:
+    # ✗ Ad-hoc label scheme; missing the recommended app.kubernetes.io/name,
+    #   so fleet tooling can't identify this workload.
+    app: insecure-web
+spec:
+  # ✗ Single replica: any node drain or crash is an outage.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: insecure-web
+  template:
+    metadata:
+      labels:
+        app: insecure-web
+    spec:
+      # ✗ hostNetwork: the pod shares the node's network namespace — it can
+      #   sniff node traffic, bind node ports, and reach link-local metadata
+      #   endpoints (169.254.169.254 → cloud credentials).
+      hostNetwork: true
+      # ✗ hostPID: the pod sees every process on the node; combined with
+      #   privileged below, that's ptrace access to the kubelet.
+      hostPID: true
+      # ✗ No serviceAccountName → runs as the default SA, and the API token
+      #   is auto-mounted into a container that never needed one.
+      containers:
+        - name: web
+          # ✗ :latest — whatever the registry happens to serve today.
+          #   Rollbacks are impossible and last week's deploy is unauditable.
+          image: nginx:latest
+          ports:
+            - containerPort: 80
+          securityContext:
+            # ✗ privileged: disables *all* container isolation. Root on the
+            #   node in one field. The single worst line in this file.
+            privileged: true
+          # ✗ No probes: Kubernetes will happily route traffic to a hung
+          #   process and never restart it.
+          # ✗ No resources: this pod can eat the node's entire memory and
+          #   take its neighbors down with it (no request = also invisible
+          #   to the scheduler's bin-packing).
+          volumeMounts:
+            # ✗ The Docker socket. Anyone in this container can start a
+            #   privileged container on the host = instant node takeover.
+            #   Still one of the most common findings in real audits.
+            - name: docker-sock
+              mountPath: /var/run/docker.sock
+        - name: sidecar
+          # ✗ No tag at all — implicitly :latest, same problem, harder to spot.
+          # ✗ Runs as whatever user the image picks (root, for stock redis).
+          image: redis
+      volumes:
+        - name: docker-sock
+          hostPath:
+            path: /var/run/docker.sock
