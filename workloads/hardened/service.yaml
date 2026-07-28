@@ -1,0 +1,25 @@
+# ClusterIP only. NodePort opens a port on *every node's* network interface —
+# outside any ingress controller, TLS termination, WAF, or auth layer you
+# have. Exposure should be an explicit Ingress/Gateway decision, not a
+# Service type. (Our Rego policy denies NodePort; the insecure fixture
+# uses one on purpose.)
+apiVersion: v1
+kind: Service
+metadata:
+  name: rampart-web
+  namespace: rampart-demo
+  labels:
+    app.kubernetes.io/name: rampart-web
+    app.kubernetes.io/part-of: rampart
+    app.kubernetes.io/component: web
+spec:
+  type: ClusterIP
+  selector:
+    # Must match the Deployment's pod labels — kube-linter's
+    # "dangling-service" check verifies this linkage statically.
+    app.kubernetes.io/name: rampart-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

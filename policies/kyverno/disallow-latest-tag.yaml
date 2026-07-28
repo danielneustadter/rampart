@@ -1,0 +1,58 @@
+# KYVERNO PATTERN SYNTAX, LESSON 3: wildcards and negation — and one policy
+# holding TWO rules, because "mutable image reference" has two disguises:
+#
+#   image: nginx          → no tag at all (implicitly :latest)  → rule 1 fails it
+#   image: nginx:latest   → explicit :latest                    → rule 2 fails it
+#
+# The insecure fixture contains one of each on purpose.
+#
+# Why it matters: a mutable reference means the registry decides what you
+# run, not your git history. You cannot roll back, cannot diff "what changed
+# in prod", and cannot answer an auditor's "what code was running on May 3rd".
+# Tag-pinning is the enforceable floor; digest-pinning (image@sha256:...)
+# plus signature verification (Kyverno's verifyImages with cosign/Sigstore)
+# is the full supply-chain answer — see README "where to go next".
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow :latest / Untagged Images
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Image references must carry an explicit, non-latest tag so that what
+      runs in the cluster is reproducible and auditable.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: "Every image must specify an explicit tag (image: name:tag)."
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  # `*:*` = anything, a colon, anything → some tag is present.
+                  - image: "*:*"
+    - name: disallow-latest-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: "The :latest tag is mutable and unauditable; pin a version."
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  # `!` negates the wildcard match: image must NOT end :latest.
+                  - image: "!*:latest"

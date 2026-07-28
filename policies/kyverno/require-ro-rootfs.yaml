@@ -1,0 +1,40 @@
+# Require an immutable root filesystem.
+#
+# With readOnlyRootFilesystem: true, an attacker who achieves code execution
+# in the container cannot drop tools to disk, overwrite binaries, or persist
+# a payload — the only writable paths are the emptyDir/PVC mounts you chose
+# to give the app (see the tmp/cache mounts in the hardened deployment).
+# It also surfaces sloppy app behavior (writing scratch files everywhere)
+# at dev time instead of incident time.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-ro-rootfs
+  annotations:
+    policies.kyverno.io/title: Require Read-Only Root Filesystem
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Containers must mount their root filesystem read-only; writable paths
+      must be explicit volume mounts.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-ro-rootfs
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Every container must set
+          securityContext.readOnlyRootFilesystem: true and mount explicit
+          writable volumes where needed.
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - securityContext:
+                      readOnlyRootFilesystem: "true"

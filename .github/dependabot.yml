@@ -1,0 +1,13 @@
+# Keep the pinned GitHub Actions fresh without doing it by hand.
+# (The CLI tool versions pinned in security-gate.yml env vars are updated
+# manually and deliberately — bumping a policy tool can change what the
+# gate rejects, so those bumps deserve a human eyeball on the changelog.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,45 @@
+# Health probes are a reliability control, but they earn their place in a
+# security gate: a hung process that still holds a TCP socket will silently
+# eat traffic forever without a livenessProbe, and a pod that isn't ready
+# yet will serve errors without a readinessProbe. Availability is the "A"
+# in the CIA triad.
+#
+# Syntax note: a pattern key must anchor on a concrete field, so we assert
+# periodSeconds (with the numeric operator ">0") rather than just "a probe
+# object exists". Consequence: manifests must set periodSeconds explicitly —
+# which is good hygiene anyway (relying on server-side defaults hides
+# behavior from reviewers). This is a recurring policy-design lesson:
+# write manifests so that policy can see your intent.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-probes
+  annotations:
+    policies.kyverno.io/title: Require Liveness and Readiness Probes
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/description: >-
+      Every container must define liveness and readiness probes with an
+      explicit period.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-liveness-readiness
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Every container must define livenessProbe and readinessProbe
+          (with explicit periodSeconds).
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - livenessProbe:
+                      periodSeconds: ">0"
+                    readinessProbe:
+                      periodSeconds: ">0"

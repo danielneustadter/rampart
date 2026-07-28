@@ -1,0 +1,114 @@
+# Unit tests for the Kyverno policies — run with `kyverno test tests/kyverno`
+# (the CLI discovers kyverno-test.yaml files recursively).
+#
+# THIS is the practice that separates policy-as-code from policy-as-vibes:
+# every policy has an executable expectation against BOTH fixtures —
+#   workloads/hardened/deployment.yaml  → must PASS every rule
+#   workloads/insecure/deployment.yaml  → must FAIL every rule
+# If someone edits a policy so it silently stops catching the bad manifest
+# (the policy equivalent of a test that can never fail), CI turns red.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: rampart-policy-tests
+policies:
+  - ../../policies/kyverno/disallow-privileged.yaml
+  - ../../policies/kyverno/require-run-as-nonroot.yaml
+  - ../../policies/kyverno/require-ro-rootfs.yaml
+  - ../../policies/kyverno/disallow-latest-tag.yaml
+  - ../../policies/kyverno/require-resources.yaml
+  - ../../policies/kyverno/require-probes.yaml
+  - ../../policies/kyverno/disallow-host-namespaces.yaml
+resources:
+  - ../../workloads/hardened/deployment.yaml
+  - ../../workloads/insecure/deployment.yaml
+results:
+  # ---- disallow-privileged-containers ----
+  - policy: disallow-privileged-containers
+    rule: deny-privileged
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: disallow-privileged-containers
+    rule: deny-privileged
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- require-run-as-nonroot ----
+  - policy: require-run-as-nonroot
+    rule: require-run-as-nonroot
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: require-run-as-nonroot
+    rule: require-run-as-nonroot
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- require-ro-rootfs ----
+  - policy: require-ro-rootfs
+    rule: require-ro-rootfs
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: require-ro-rootfs
+    rule: require-ro-rootfs
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- disallow-latest-tag (two rules) ----
+  # insecure-web fails BOTH: the `sidecar` container is untagged (rule 1)
+  # and the `web` container is explicitly :latest (rule 2).
+  - policy: disallow-latest-tag
+    rule: require-image-tag
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: disallow-latest-tag
+    rule: require-image-tag
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  - policy: disallow-latest-tag
+    rule: disallow-latest-tag
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: disallow-latest-tag
+    rule: disallow-latest-tag
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- require-resources ----
+  - policy: require-resources
+    rule: require-requests-limits
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: require-resources
+    rule: require-requests-limits
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- require-probes ----
+  - policy: require-probes
+    rule: require-liveness-readiness
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: require-probes
+    rule: require-liveness-readiness
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail
+  # ---- disallow-host-namespaces ----
+  - policy: disallow-host-namespaces
+    rule: deny-host-namespaces
+    kind: Deployment
+    resources: [rampart-web]
+    result: pass
+  - policy: disallow-host-namespaces
+    rule: deny-host-namespaces
+    kind: Deployment
+    resources: [insecure-web]
+    result: fail

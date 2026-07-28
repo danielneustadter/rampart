@@ -1,0 +1,42 @@
+# Host namespaces dissolve the container/node boundary:
+#
+#   hostNetwork → pod shares the node's network stack: sniff node traffic,
+#                 bind node ports, reach the cloud metadata endpoint
+#                 (169.254.169.254 → instance credentials).
+#   hostPID     → pod sees and can signal every process on the node;
+#                 with SYS_PTRACE or privileged, it can read their memory
+#                 (including the kubelet's).
+#   hostIPC     → pod shares System V IPC / POSIX shm with node processes.
+#
+# All three use the `=(...)` "if present, must be false" anchor — absence
+# is fine because all three default to false.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-host-namespaces
+  annotations:
+    policies.kyverno.io/title: Disallow Host Namespaces
+    policies.kyverno.io/severity: critical
+    policies.kyverno.io/description: >-
+      Pods must not share the node's network, PID, or IPC namespaces.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: deny-host-namespaces
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Sharing the host network, PID, or IPC namespace breaks container
+          isolation. Remove hostNetwork/hostPID/hostIPC.
+        pattern:
+          spec:
+            template:
+              spec:
+                =(hostNetwork): "false"
+                =(hostPID): "false"
+                =(hostIPC): "false"

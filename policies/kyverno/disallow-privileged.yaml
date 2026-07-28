@@ -1,0 +1,52 @@
+# KYVERNO PATTERN SYNTAX, LESSON 1: conditional anchors.
+#
+# `=(key)` is Kyverno's "if present" anchor: the rule only asserts on
+# securityContext.privileged IF the field exists. So:
+#   - no securityContext at all            → pass (privileged defaults to false)
+#   - securityContext without `privileged` → pass
+#   - privileged: false                    → pass
+#   - privileged: true                     → FAIL
+#
+# Why this matters: privileged: true turns off essentially every container
+# isolation mechanism (all capabilities, all devices, no seccomp/AppArmor).
+# It is root on the node with extra steps. There is almost never a reason
+# for an application workload to be privileged.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-privileged-containers
+  annotations:
+    policies.kyverno.io/title: Disallow Privileged Containers
+    policies.kyverno.io/severity: critical
+    policies.kyverno.io/description: >-
+      Privileged containers disable all container isolation and are
+      equivalent to root on the node. Nothing in an application namespace
+      should ever be privileged.
+spec:
+  # Enforce = admission requests that violate the rule are REJECTED.
+  # The alternative, Audit, only records a PolicyReport — useful while
+  # rolling a new policy out against an existing cluster (see README).
+  validationFailureAction: Enforce
+  # background: also evaluate resources that already exist in the cluster,
+  # not just new admission requests — violations show up in PolicyReports.
+  background: true
+  rules:
+    - name: deny-privileged
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Privileged containers are not allowed. Remove
+          securityContext.privileged (it disables all container isolation).
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  # A pattern on a list applies to EVERY element:
+                  # all containers must satisfy this.
+                  - =(securityContext):
+                      =(privileged): "false"

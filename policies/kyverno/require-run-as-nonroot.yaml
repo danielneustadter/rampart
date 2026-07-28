@@ -1,0 +1,47 @@
+# KYVERNO PATTERN SYNTAX, LESSON 2: required fields.
+#
+# Unlike the `=(...)` conditional anchor in disallow-privileged.yaml, a
+# bare key in a pattern is REQUIRED: every container must explicitly set
+# securityContext.runAsNonRoot: true. Absence is a violation.
+#
+# Why explicit-required instead of if-present? Because the dangerous state
+# here is the *default*: containers run as whatever user the image chooses,
+# which for most of Docker Hub is root (uid 0). Root in the container is one
+# kernel bug — or one leaked hostPath mount — away from root on the node.
+# Forcing the field to be present makes the safe choice visible and audited.
+#
+# (This deliberately asserts at the container level for teachability. The
+# upstream kyverno-policies version accepts pod-level OR container-level
+# via anyPattern — a good exercise: try converting this one.)
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-run-as-nonroot
+  annotations:
+    policies.kyverno.io/title: Require runAsNonRoot
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Containers must explicitly declare runAsNonRoot: true so the kubelet
+      refuses to start any container whose image resolves to uid 0.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-run-as-nonroot
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Every container must set securityContext.runAsNonRoot: true.
+          Running as root makes container escape vulnerabilities far more
+          severe.
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - securityContext:
+                      runAsNonRoot: "true"

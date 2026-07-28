@@ -1,0 +1,124 @@
+# The "known good" workload. Every gate in this repo (Kyverno, Rego/conftest,
+# kube-linter, Trivy, kubeconform, scripts/gate.py) must pass this manifest —
+# it is the positive test fixture, and also a copy-paste-able reference for
+# what a production-hardened Deployment looks like.
+#
+# Compare side by side with workloads/insecure/deployment.yaml to see what
+# each field is defending against.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rampart-web
+  namespace: rampart-demo
+  labels:
+    # The app.kubernetes.io/* labels are the Kubernetes "recommended labels".
+    # Tools (Helm, kubectl, cost/observability platforms) key off them, and
+    # our Rego policy requires app.kubernetes.io/name on workloads.
+    app.kubernetes.io/name: rampart-web
+    app.kubernetes.io/part-of: rampart
+    app.kubernetes.io/component: web
+spec:
+  # 2 replicas + the podAntiAffinity below = survives a single node failure.
+  # 1 replica is an availability bug, not a security bug — but kube-linter
+  # flags it, and availability is part of the S in DevSecOps.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rampart-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rampart-web
+        app.kubernetes.io/part-of: rampart
+        app.kubernetes.io/component: web
+    spec:
+      serviceAccountName: rampart-web
+      # Belt and suspenders with the ServiceAccount setting: even if someone
+      # swaps the SA later, this pod still refuses the API token mount.
+      automountServiceAccountToken: false
+      securityContext:
+        # Pod-level defaults; containers can only tighten, not loosen these.
+        runAsNonRoot: true
+        # 101 = the nginx user in nginxinc/nginx-unprivileged. Pinning the
+        # UID means the manifest fails fast if the image changes its user.
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          # RuntimeDefault blocks ~44 rarely-needed syscalls (kexec, mount,
+          # ptrace, ...) — the single cheapest kernel-attack-surface cut
+          # available. Required by the "restricted" Pod Security Standard.
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          # "preferred" (soft) spreads replicas across nodes without making
+          # the deployment unschedulable on a single-node dev cluster.
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: rampart-web
+      containers:
+        - name: web
+          # Digest-pinning (image@sha256:...) is stronger than tag-pinning,
+          # but tags are the readable floor this repo's policies enforce:
+          # a pinned, non-latest tag. `:latest` deployments are unauditable —
+          # you cannot know what code was running last Tuesday.
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            # No setuid binaries, no gaining capabilities after exec.
+            allowPrivilegeEscalation: false
+            # The container filesystem is immutable; anything writable is an
+            # explicit emptyDir mount below. Malware that can't write to disk
+            # has a much harder time persisting.
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              # Start from zero capabilities. This app binds :8080 (>1024),
+              # so it doesn't even need NET_BIND_SERVICE.
+              drop:
+                - ALL
+          # Probes: periodSeconds is set explicitly (not left to defaults)
+          # because our Kyverno pattern asserts on it — an example of writing
+          # manifests so that policy can *see* your intent.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            # Requests = scheduling reservation. Limits = kill switch.
+            # Memory limit is non-negotiable (OOM protection for the node).
+            # CPU limit is debated (throttling vs noisy-neighbor); this repo
+            # sets one and documents the debate in the README.
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            # Writable paths nginx actually needs, provided explicitly
+            # because the root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}

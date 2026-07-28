@@ -1,0 +1,50 @@
+# KYVERNO PATTERN SYNTAX, LESSON 4: `"?*"` means "present and non-empty",
+# without caring what the value is. Policy checks existence; humans and
+# LimitRanges argue about amounts.
+#
+# Why requests matter: the scheduler bin-packs nodes using requests. A pod
+# with no requests is invisible to capacity planning and lands wherever.
+# Why the memory limit matters: memory is not throttleable — when a node
+# runs out, the kernel OOM-killer starts shooting, and without limits it
+# shoots based on heuristics rather than your declared intent.
+#
+# CPU limits are the contested one (they throttle rather than kill, and
+# aggressive limits cause mysterious latency). This repo requires them for
+# symmetry and documents the debate in the README — the point is that the
+# POLICY forces the conversation to happen in review, not during an incident.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resources
+  annotations:
+    policies.kyverno.io/title: Require Resource Requests and Limits
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every container must declare cpu/memory requests and limits so
+      scheduling is honest and one workload cannot starve a node.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-requests-limits
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+      validate:
+        message: >-
+          Every container needs resources.requests (cpu, memory) and
+          resources.limits (cpu, memory).
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - resources:
+                      requests:
+                        cpu: "?*"
+                        memory: "?*"
+                      limits:
+                        cpu: "?*"
+                        memory: "?*"
