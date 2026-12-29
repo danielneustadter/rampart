@@ -43,7 +43,7 @@ jobs:
     name: "schema · kubeconform"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install kubeconform
         run: |
           curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
@@ -58,7 +58,7 @@ jobs:
     name: "lint · kube-linter"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install kube-linter
         run: |
           curl -sSL "https://github.com/stackrox/kube-linter/releases/download/${KUBE_LINTER_VERSION}/kube-linter-linux.tar.gz" | tar xz kube-linter
@@ -69,7 +69,7 @@ jobs:
     name: "policy · kyverno"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install kyverno CLI
         run: |
           curl -sSL "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" | tar xz kyverno
@@ -92,7 +92,7 @@ jobs:
     name: "policy · conftest (OPA/Rego)"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install conftest
         run: |
           curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" | tar xz conftest
@@ -112,7 +112,7 @@ jobs:
     name: "scan · trivy"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Trivy misconfiguration scan (hardened workloads)
         # An independent, vendor-maintained ruleset keeping our own policies
         # honest. HIGH/CRITICAL findings fail the gate; lower severities are
@@ -128,8 +128,8 @@ jobs:
     name: "engine · gate.py"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install pyyaml
@@ -142,7 +142,7 @@ jobs:
           python scripts/gate.py workloads/insecure --expect-fail \
             --html reports/insecure.html --json reports/insecure.json
       - name: Upload gate reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gate-reports
           path: reports/
